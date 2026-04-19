@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Action,
   Cardinality,
@@ -100,12 +100,47 @@ export default function Canvas() {
     ctrlKey: false,
     metaKey: false,
   });
+  const edgeScrollTriggerSize = 50;
+  const edgeScrollMaxSpeed = 15;
+  const [edgeScrollDirection, setEdgeScrollDirection] = useState({
+    x: 0,
+    y: 0,
+  });
+  const edgeScrollAnimationRef = useRef(null);
   // this is used to store the element that is clicked on
   // at the moment, and shouldn't be a part of the state
   let elementPointerDown = null;
 
   const isSameElement = (el1, el2) => {
     return el1.id === el2.id && el1.type === el2.type;
+  };
+
+  const calculateEdgeScrollDirection = () => {
+    if (!isDragging()) return { x: 0, y: 0 };
+
+    const { x: screenX, y: screenY } = pointer.spaces.screen;
+    const { x: screenWidth, y: screenHeight } = canvasContextValue.canvas.screenSize;
+
+    let dirX = 0;
+    let dirY = 0;
+
+    if (screenX < edgeScrollTriggerSize) {
+      const distance = edgeScrollTriggerSize - screenX;
+      dirX = -Math.min(distance / edgeScrollTriggerSize, 1) * edgeScrollMaxSpeed;
+    } else if (screenX > screenWidth - edgeScrollTriggerSize) {
+      const distance = screenX - (screenWidth - edgeScrollTriggerSize);
+      dirX = Math.min(distance / edgeScrollTriggerSize, 1) * edgeScrollMaxSpeed;
+    }
+
+    if (screenY < edgeScrollTriggerSize) {
+      const distance = edgeScrollTriggerSize - screenY;
+      dirY = -Math.min(distance / edgeScrollTriggerSize, 1) * edgeScrollMaxSpeed;
+    } else if (screenY > screenHeight - edgeScrollTriggerSize) {
+      const distance = screenY - (screenHeight - edgeScrollTriggerSize);
+      dirY = Math.min(distance / edgeScrollTriggerSize, 1) * edgeScrollMaxSpeed;
+    }
+
+    return { x: dirX, y: dirY };
   };
 
   const collectSelectedElements = () => {
@@ -284,6 +319,11 @@ export default function Canvas() {
     if (selectedElement.open && !layout.sidebar) return;
 
     if (!e.isPrimary) return;
+
+    if (isDragging()) {
+      const newDirection = calculateEdgeScrollDirection();
+      setEdgeScrollDirection(newDirection);
+    }
 
     if (panning.isPanning) {
       setTransform((prev) => ({
@@ -681,6 +721,42 @@ export default function Canvas() {
     canvasRef,
     { passive: false },
   );
+
+  useEffect(() => {
+    if (edgeScrollDirection.x === 0 && edgeScrollDirection.y === 0) {
+      if (edgeScrollAnimationRef.current) {
+        cancelAnimationFrame(edgeScrollAnimationRef.current);
+        edgeScrollAnimationRef.current = null;
+      }
+      return;
+    }
+
+    let lastTime = performance.now();
+
+    const animate = (currentTime) => {
+      const deltaTime = (currentTime - lastTime) / 16.67;
+      lastTime = currentTime;
+
+      setTransform((prev) => ({
+        ...prev,
+        pan: {
+          x: prev.pan.x + (edgeScrollDirection.x / prev.zoom) * deltaTime,
+          y: prev.pan.y + (edgeScrollDirection.y / prev.zoom) * deltaTime,
+        },
+      }));
+
+      edgeScrollAnimationRef.current = requestAnimationFrame(animate);
+    };
+
+    edgeScrollAnimationRef.current = requestAnimationFrame(animate);
+
+    return () => {
+      if (edgeScrollAnimationRef.current) {
+        cancelAnimationFrame(edgeScrollAnimationRef.current);
+        edgeScrollAnimationRef.current = null;
+      }
+    };
+  }, [edgeScrollDirection.x, edgeScrollDirection.y, setTransform]);
 
   return (
     <div className="grow h-full touch-none" id="canvas">
